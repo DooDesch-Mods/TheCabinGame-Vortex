@@ -33,9 +33,10 @@ label and verifies it through a readback. Leave **publish_nexus** unchecked for
 this operation to avoid adding another file version. New uploads also refresh
 the label to the product name; each version keeps its own versioned display name.
 
-The **Release and update Nexus** workflow runs when a stable GitHub release is
-published, or when an existing release tag is explicitly selected for a retry.
-Stable release publication requests a Nexus upload automatically. A manual run
+The **Release on tag and update Nexus** workflow runs when the tag `vX.Y.Z` is
+pushed on `main`, or when an existing release tag is explicitly selected for a retry.
+The tag push creates the GitHub release, requests a Nexus upload and starts the
+Discord announcement. A manual run
 leaves **publish_nexus** unchecked by default. Select it only when a new Nexus
 file version is intended. An unchecked manual run rebuilds and attaches the
 checked GitHub assets without contacting the Nexus upload API.
