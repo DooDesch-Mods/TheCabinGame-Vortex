@@ -125,7 +125,17 @@ jobs:
         if: steps.release.outputs.nexus_ready == 'true'
         env:
           FILE_NOTES: ${{ steps.notes.outputs.bbcode }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
+          # Nexus caps the file description at 255 characters; the full notes go to the changelog.
+          $bullets = @(Get-Content evidence/release-notes.md -Encoding utf8 | Where-Object { $_ -match '^\s*[-*]\s+' } | ForEach-Object { ($_ -replace '^\s*[-*]\s+', '' -replace '`', '').Trim() })
+          $description = ($bullets -join ' ')
+          if (-not $description) { $description = "Version $env:RELEASE_VERSION" }
+          if ($description.Length -gt 255) { $description = $description.Substring(0, 252).TrimEnd() + '...' }
+          if ($description -match '[\uD800-\uDBFF][\uDC00-\uDFFF]') {
+            throw 'Nexus file description contains unsupported supplementary Unicode characters'
+          }
+          "description=$description" >> $env:GITHUB_OUTPUT
           $nexusFileNotes = $env:FILE_NOTES
           $supportIcon = [char]::ConvertFromUtf32(0x1F6DF) + ' '
           if ($nexusFileNotes.StartsWith($supportIcon)) {
@@ -150,7 +160,7 @@ jobs:
           filename: ${{ steps.release.outputs.asset }}
           version: ${{ steps.release.outputs.version }}
           display_name: the cabin game - Vortex Support ${{ steps.release.outputs.version }}
-          description: ${{ steps.nexus_notes.outputs.bbcode }}
+          description: ${{ steps.nexus_notes.outputs.description }}
           mod_id: ${{ steps.release.outputs.mod_id }}
           changelog: ${{ steps.release.outputs.mod_id && steps.notes.outputs.plain || '' }}
           category: main
