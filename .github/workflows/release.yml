@@ -1,7 +1,8 @@
-name: Release and update Nexus
+name: Release on tag and update Nexus
+# Pushing a tag vX.Y.Z on main publishes the GitHub release, uploads to Nexus and announces in Discord.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -27,15 +28,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - name: Resolve release tag
         id: target
         env:
-          EVENT_TAG: ${{ github.event.release.tag_name }}
+          EVENT_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
           INPUT_TAG: ${{ inputs.tag }}
         shell: pwsh
         run: |
@@ -45,6 +47,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ steps.target.outputs.tag }}
+          fetch-depth: 0
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '24'
@@ -69,7 +72,7 @@ jobs:
           NEXUS_MOD_ID: ${{ vars.NEXUS_MOD_ID }}
           NEXUS_LIVE_TESTED: ${{ vars.NEXUS_LIVE_TESTED }}
           NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
-          PUBLISH_NEXUS: ${{ github.event_name == 'release' || inputs.publish_nexus }}
+          PUBLISH_NEXUS: ${{ github.event_name == 'push' || inputs.publish_nexus }}
         run: |
           New-Item -ItemType Directory -Force evidence | Out-Null
           node --test tests/extension.test.js
@@ -80,6 +83,27 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: python tools/prepare-release-notes.py --version $env:RELEASE_VERSION
+      - name: Publish the GitHub release from the tag
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # A tag on a feature branch would publish a version nobody can rebuild from the default branch.
+          git fetch --no-tags origin "${env:DEFAULT_BRANCH}:refs/remotes/origin/${env:DEFAULT_BRANCH}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git merge-base --is-ancestor HEAD "refs/remotes/origin/$($env:DEFAULT_BRANCH)"
+          if ($LASTEXITCODE -ne 0) { throw "Tag $($env:RELEASE_TAG) is not on $($env:DEFAULT_BRANCH). Merge first, then tag the commit on $($env:DEFAULT_BRANCH)." }
+          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Output "info: GitHub release $($env:RELEASE_TAG) already exists; attaching the checked ZIP"
+            $global:LASTEXITCODE = 0
+            exit 0
+          }
+          gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --latest --title "the cabin game - Vortex Support $($env:RELEASE_TAG)" --notes-file evidence/release-notes.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "info: published GitHub release $($env:RELEASE_TAG)"
       - name: Attach checked ZIP to GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -182,6 +206,15 @@ jobs:
         run: |
           gh release edit $env:RELEASE_TAG --draft=false --latest --notes-file evidence/release-notes.md --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Dispatch Discord announcement
+        if: success() && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          gh workflow run discord.yml --repo $env:GITHUB_REPOSITORY --ref $env:RELEASE_TAG -f tag=$env:RELEASE_TAG -f announce=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "info: dispatched the Discord announcement for $($env:RELEASE_TAG)"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
